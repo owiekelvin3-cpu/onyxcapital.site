@@ -135,7 +135,6 @@ export function LiveTradingDesk() {
   const [busy, setBusy] = useState<"buy" | "sell" | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [closingAsset, setClosingAsset] = useState<string | null>(null);
 
   const filtered = useMemo(
     () => pairs.filter((p) => p.category === category),
@@ -275,37 +274,6 @@ export function LiveTradingDesk() {
       else setError(message);
     } finally {
       setBusy(null);
-    }
-  }
-
-  async function closeHolding(holding: HoldingRow) {
-    if (!userId) return;
-    if (suspended) {
-      setError(t("dashboard.suspended.tradingBlocked"));
-      return;
-    }
-    const match = pairs.find((p) => baseAsset(p.symbol) === holding.asset);
-    const live = match?.price ?? 0;
-    if (live <= 0 || holding.quantity <= 0) return;
-    setClosingAsset(holding.asset);
-    setError("");
-    try {
-      const supabase = createClient();
-      await executeTrade(supabase, {
-        userId,
-        asset: match?.symbol ?? holding.asset,
-        type: "sell",
-        amount: Number(holding.quantity),
-        price: live,
-      });
-      emitDashboardRefresh();
-      await loadAccount();
-      setTab("history");
-    } catch (err) {
-      const message = err instanceof Error ? err.message : t("trading.insufficientHoldings");
-      setError(/restricted/i.test(message) ? t("dashboard.suspended.tradingBlocked") : message);
-    } finally {
-      setClosingAsset(null);
     }
   }
 
@@ -666,19 +634,9 @@ export function LiveTradingDesk() {
                     </div>
                     <div className="flex items-center gap-3">
                       <p className="text-sm font-semibold tabular-nums">{formatCurrency(value)}</p>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={closingAsset === holding.asset}
-                        onClick={() => void closeHolding(holding)}
-                      >
-                        {closingAsset === holding.asset ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          t("trading.closePosition")
-                        )}
-                      </Button>
+                      <span className="rounded-lg border border-border bg-bg-tertiary px-2.5 py-1 text-xs font-medium text-text-secondary">
+                        {t("trading.tradeInProgress")}
+                      </span>
                     </div>
                   </div>
                 );

@@ -816,6 +816,7 @@
     "unrealizedPnl": "Unrealized P&L",
     "notional": "Notional",
     "closePosition": "Sell all",
+    "tradeInProgress": "Trade in progress",
     "orderPlaced": "Order filled.",
     "orderPlacedBuy": "Buy order submitted for {{pair}} ({{amount}}). It’s pending confirmation.",
     "orderPlacedSell": "Sell order submitted for {{pair}} ({{amount}}). It’s pending confirmation.",

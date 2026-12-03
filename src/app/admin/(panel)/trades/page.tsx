@@ -26,6 +26,10 @@ function roundQty(value: number) {
   return Math.round(value * 1e8) / 1e8;
 }
 
+function roundMoney(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
 /** Later sells close earlier buys of the same coin, oldest first. */
 function closedQuantityByTrade(rows: AdminTradeRow[]) {
   const closed = new Map<string, number>();
@@ -193,13 +197,72 @@ export default function AdminTradesPage() {
       price: Number(row.price),
       status: "completed",
     });
-    setBusyId(null);
-    setConfirmId(null);
     if (insertError) {
+      setBusyId(null);
+      setConfirmId(null);
       setError(insertError.message);
       return;
     }
-    setSuccess(`${row.asset} trade closed. ${formatCurrency(qty * Number(row.price))} was returned to the account.`);
+
+    const { data: saleCredit } = await supabase
+      .from("user_deposit_adjustments")
+      .select("amount, created_at")
+      .eq("user_id", row.user_id)
+      .eq("note", "Deposit returned from sale")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const saleAt = saleCredit?.created_at ? new Date(saleCredit.created_at).getTime() : 0;
+    const returned =
+      saleCredit && Date.now() - saleAt < 2 * 60 * 1000
+        ? roundMoney(Number(saleCredit.amount))
+        : roundMoney(qty * Number(row.price));
+    const { data: session } = await supabase.auth.getUser();
+    const adminId = session.user?.id;
+    const { data: balanceRow, error: balanceError } = await supabase
+      .from("balances")
+      .select("amount")
+      .eq("user_id", row.user_id)
+      .maybeSingle();
+
+    if (balanceError || !adminId) {
+      setBusyId(null);
+      setConfirmId(null);
+      setError(balanceError?.message || "Trade closed, but the deposit return could not be removed.");
+      await load();
+      return;
+    }
+
+    const before = Number(balanceRow?.amount ?? 0);
+    const after = roundMoney(before - returned);
+    const { data: updatedBalance, error: undoBalanceError } = await supabase
+      .from("balances")
+      .update({ amount: after, updated_at: new Date().toISOString() })
+      .eq("user_id", row.user_id)
+      .select("amount");
+    const { error: undoDepositError } = adminId
+      ? await supabase.from("user_deposit_adjustments").insert({
+          user_id: row.user_id,
+          admin_id: adminId,
+          amount: -returned,
+          note: "Closed trade. Deposit was not returned.",
+          balance_before: before,
+          balance_after: after,
+        })
+      : { error: { message: "Not signed in." } };
+
+    setBusyId(null);
+    setConfirmId(null);
+    if (undoBalanceError || undoDepositError || !updatedBalance?.length) {
+      setError(
+        undoBalanceError?.message ||
+          undoDepositError?.message ||
+          "Trade closed, but the deposit return could not be removed."
+      );
+      await load();
+      return;
+    }
+    setSuccess(`${row.asset} trade closed. Nothing was added to the deposit.`);
     await load();
   }
 
@@ -207,7 +270,7 @@ export default function AdminTradesPage() {
     <div className="space-y-5 max-w-5xl">
       <AdminPageHeader
         title="Live trades"
-        subtitle="Add profit to a buy, then close it. Closing sells the position and returns the trade amount."
+        subtitle="Add profit to a buy, then close it. Closing removes the position and does not return the trade amount."
         notificationCount={recentCount}
         action={
           <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
